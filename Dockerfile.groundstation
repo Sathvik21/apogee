@@ -1,0 +1,15 @@
+FROM node:22-alpine AS dashboard
+WORKDIR /app
+COPY dashboard/package*.json ./
+RUN npm ci
+COPY dashboard/ ./
+RUN npm run build
+
+FROM python:3.12-slim
+WORKDIR /app
+COPY groundstation/requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY groundstation/apogee_gs ./apogee_gs
+COPY --from=dashboard /app/dist ./static
+EXPOSE 5005/udp 8080
+CMD ["python", "-m", "apogee_gs.server", "--static", "static", "--record-dir", "/data"]

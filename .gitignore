@@ -1,0 +1,8 @@
+build/
+.pio/
+node_modules/
+dashboard/dist/
+__pycache__/
+.pytest_cache/
+flights/
+*.o

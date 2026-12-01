@@ -1,0 +1,11 @@
+FROM gcc:13 AS build
+WORKDIR /src
+COPY Makefile ./
+COPY firmware/ firmware/
+COPY sim/ sim/
+COPY tests/ tests/
+RUN make test
+
+FROM debian:bookworm-slim
+COPY --from=build /src/build/sim /usr/local/bin/sim
+ENTRYPOINT ["sim"]

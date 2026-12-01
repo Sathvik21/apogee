@@ -1,0 +1,109 @@
+#include "flight.h"
+
+static const char *NAMES[FS_COUNT] = { "PAD", "BOOST", "COAST", "DROGUE", "MAIN", "LANDED" };
+
+const char *flight_state_name(flight_state_t s)
+{
+    return (s >= 0 && s < FS_COUNT) ? NAMES[s] : "?";
+}
+
+void flight_init(flight_t *fc, float ground_alt)
+{
+    fc->state = FS_PAD;
+    fc->t_ms = 0;
+    fc->launch_ms = 0;
+    fc->apogee_ms = 0;
+    fc->apogee_alt = 0.0f;
+    fc->ground_alt = ground_alt;
+    fc->confirm = 0;
+    fc->flags = 0;
+    fc->seq = 0;
+    /* q: accel noise ~0.5 m/s^2 -> 0.25; r: baro noise ~1 m -> 1.0 */
+    kalman_init(&fc->kf, 0.0f, 0.25f, 1.0f);
+}
+
+static void transition(flight_t *fc, flight_state_t next)
+{
+    fc->state = next;
+    fc->confirm = 0;
+}
+
+/* count consecutive ticks a condition holds */
+static int confirmed(flight_t *fc, int cond, int need)
+{
+    fc->confirm = cond ? fc->confirm + 1 : 0;
+    return fc->confirm >= need;
+}
+
+int flight_step(flight_t *fc, const sensors_t *s, uint32_t dt_ms)
+{
+    float dt = dt_ms / 1000.0f;
+    int fired = 0;
+    fc->t_ms += dt_ms;
+
+    /* estimator: world-frame accel = specific force - g. On the pad we
+     * skip the IMU input so a biased accel can't integrate into drift. */
+    if (s->imu_ok && fc->state != FS_PAD && fc->state != FS_LANDED)
+        kalman_predict(&fc->kf, s->accel_z - G0, dt);
+    else
+        kalman_predict(&fc->kf, 0.0f, dt);
+    if (s->baro_ok)
+        kalman_update(&fc->kf, s->baro_alt - fc->ground_alt);
+
+    float h = fc->kf.h, v = fc->kf.v;
+
+    switch (fc->state) {
+    case FS_PAD:
+        if (s->imu_ok && confirmed(fc, s->accel_z > LAUNCH_ACCEL_THRESH, LAUNCH_CONFIRM_TICKS)) {
+            fc->launch_ms = fc->t_ms;
+            transition(fc, FS_BOOST);
+        }
+        break;
+    case FS_BOOST:
+        if (confirmed(fc, s->accel_z < BURNOUT_ACCEL_THRESH, BURNOUT_CONFIRM_TICKS))
+            transition(fc, FS_COAST);
+        break;
+    case FS_COAST:
+        if (h > fc->apogee_alt) fc->apogee_alt = h;
+        if (fc->t_ms - fc->launch_ms >= APOGEE_LOCKOUT_MS &&
+            confirmed(fc, v < APOGEE_VEL_THRESH, APOGEE_CONFIRM_TICKS)) {
+            fc->apogee_ms = fc->t_ms;
+            fc->flags |= TLM_FLAG_DROGUE;
+            fired = 1;
+            transition(fc, FS_DROGUE);
+        }
+        break;
+    case FS_DROGUE:
+        if (confirmed(fc, h < MAIN_DEPLOY_ALT, 3)) {
+            fc->flags |= TLM_FLAG_MAIN;
+            fired = 1;
+            transition(fc, FS_MAIN);
+        }
+        break;
+    case FS_MAIN: {
+        float speed = v < 0 ? -v : v;
+        if (confirmed(fc, speed < LANDED_VEL_THRESH, LANDED_CONFIRM_TICKS))
+            transition(fc, FS_LANDED);
+        break;
+    }
+    default:
+        break;
+    }
+
+    fc->flags = (uint8_t)((fc->flags & (TLM_FLAG_DROGUE | TLM_FLAG_MAIN)) |
+                          (s->baro_ok ? TLM_FLAG_BARO_OK : 0) |
+                          (s->imu_ok ? TLM_FLAG_IMU_OK : 0));
+    return fired;
+}
+
+void flight_frame(const flight_t *fc, const sensors_t *s, tlm_frame_t *out)
+{
+    out->seq = fc->seq;
+    out->t_ms = fc->t_ms;
+    out->state = (uint8_t)fc->state;
+    out->flags = fc->flags;
+    out->alt_est = fc->kf.h;
+    out->vel_est = fc->kf.v;
+    out->accel_meas = s->accel_z;
+    out->baro_alt = s->baro_alt - fc->ground_alt;
+}

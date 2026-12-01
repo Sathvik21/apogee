@@ -1,0 +1,59 @@
+#ifndef APOGEE_FLIGHT_H
+#define APOGEE_FLIGHT_H
+
+#include <stdint.h>
+#include "kalman.h"
+#include "telemetry.h"
+
+typedef enum {
+    FS_PAD = 0,
+    FS_BOOST,
+    FS_COAST,
+    FS_DROGUE,   /* apogee detected, drogue deployed */
+    FS_MAIN,     /* main deployed at MAIN_DEPLOY_ALT */
+    FS_LANDED,
+    FS_COUNT
+} flight_state_t;
+
+#define G0 9.80665f
+
+/* tunables */
+#define LAUNCH_ACCEL_THRESH   (2.5f * G0) /* specific force to call liftoff   */
+#define LAUNCH_CONFIRM_TICKS  5
+#define BURNOUT_ACCEL_THRESH  (0.5f * G0) /* below this = motor out (coast)  */
+#define BURNOUT_CONFIRM_TICKS 5
+#define APOGEE_VEL_THRESH     0.0f
+#define APOGEE_CONFIRM_TICKS  5
+#define APOGEE_LOCKOUT_MS     3000        /* no deploy before T+3 s          */
+#define MAIN_DEPLOY_ALT       150.0f      /* m AGL                           */
+#define LANDED_VEL_THRESH     1.5f
+#define LANDED_CONFIRM_TICKS  200         /* 2 s at 100 Hz                   */
+
+typedef struct {
+    flight_state_t state;
+    kalman_t kf;
+    uint32_t t_ms;
+    uint32_t launch_ms;
+    uint32_t apogee_ms;
+    float    apogee_alt;
+    float    ground_alt;
+    int      confirm;
+    uint8_t  flags;
+    uint16_t seq;
+} flight_t;
+
+/* sensor sample delivered each tick */
+typedef struct {
+    float accel_z;   /* vertical specific force [m/s^2], ~ +g at rest */
+    float baro_alt;  /* pressure altitude [m] */
+    int   baro_ok;
+    int   imu_ok;
+} sensors_t;
+
+void flight_init(flight_t *fc, float ground_alt);
+/* Advance one control tick. Returns 1 if a pyro event fired this tick. */
+int  flight_step(flight_t *fc, const sensors_t *s, uint32_t dt_ms);
+void flight_frame(const flight_t *fc, const sensors_t *s, tlm_frame_t *out);
+const char *flight_state_name(flight_state_t s);
+
+#endif

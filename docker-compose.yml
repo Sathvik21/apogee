@@ -1,0 +1,12 @@
+services:
+  groundstation:
+    build: { context: ., dockerfile: Dockerfile.groundstation }
+    ports: ["8080:8080", "5005:5005/udp"]
+    volumes: ["./flights:/data"]
+
+  # one real-time simulated flight with 3% injected packet loss;
+  # rerun with: docker compose run --rm sim --udp groundstation:5005 --realtime
+  sim:
+    build: { context: ., dockerfile: Dockerfile.sim }
+    command: ["--udp", "groundstation:5005", "--realtime", "--loss", "0.03"]
+    depends_on: [groundstation]

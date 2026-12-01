@@ -1,0 +1,6 @@
+[wokwi]
+version = 1
+firmware = ".pio/build/esp32dev/firmware.bin"
+elf = ".pio/build/esp32dev/firmware.elf"
+# expose the board's serial port so tools/serial_bridge.py can read telemetry
+rfc2217ServerPort = 4000

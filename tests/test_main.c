@@ -1,0 +1,117 @@
+/* Unit tests for the flight software. No framework, just asserts. */
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "flight.h"
+#include "kalman.h"
+#include "telemetry.h"
+
+static int fails = 0, passes = 0;
+#define CHECK(cond) do { if (cond) passes++; else { fails++; \
+    fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+
+static void test_crc_known_vector(void)
+{
+    /* CRC-16/CCITT-FALSE check value */
+    CHECK(crc16_ccitt((const uint8_t *)"123456789", 9) == 0x29B1);
+}
+
+static void test_roundtrip(void)
+{
+    tlm_frame_t in = { .seq = 513, .t_ms = 123456, .state = FS_COAST, .flags = 0x0C,
+                       .alt_est = 321.5f, .vel_est = -4.25f, .accel_meas = 9.81f, .baro_alt = 320.0f };
+    uint8_t buf[TLM_PACKET_LEN];
+    CHECK(tlm_encode(&in, buf, sizeof buf) == TLM_PACKET_LEN);
+    tlm_frame_t out;
+    CHECK(tlm_decode(buf, sizeof buf, &out) == 0);
+    CHECK(out.seq == 513 && out.t_ms == 123456 && out.state == FS_COAST && out.flags == 0x0C);
+    CHECK(out.alt_est == 321.5f && out.vel_est == -4.25f);
+}
+
+static void test_corruption_rejected(void)
+{
+    tlm_frame_t in = { .seq = 1, .alt_est = 100.0f };
+    uint8_t buf[TLM_PACKET_LEN];
+    tlm_encode(&in, buf, sizeof buf);
+    tlm_frame_t out;
+    for (int byte = 2; byte < TLM_PACKET_LEN; byte++) {
+        uint8_t copy[TLM_PACKET_LEN];
+        memcpy(copy, buf, sizeof copy);
+        copy[byte] ^= 0x10;
+        CHECK(tlm_decode(copy, sizeof copy, &out) == -2);
+    }
+    buf[0] = 0x00;
+    CHECK(tlm_decode(buf, sizeof buf, &out) == -1);
+    CHECK(tlm_decode(buf, 10, &out) == -1);
+}
+
+static void test_kalman_tracks_constant_velocity(void)
+{
+    kalman_t kf;
+    kalman_init(&kf, 0.0f, 0.25f, 1.0f);
+    float h = 0.0f;
+    for (int i = 0; i < 1000; i++) {      /* 10 s at 100 Hz, 20 m/s climb */
+        h += 20.0f * 0.01f;
+        kalman_predict(&kf, 0.0f, 0.01f);
+        kalman_update(&kf, h);
+    }
+    CHECK(fabsf(kf.h - h) < 0.5f);
+    CHECK(fabsf(kf.v - 20.0f) < 0.5f);
+}
+
+static void test_no_launch_on_pad_noise(void)
+{
+    flight_t fc;
+    flight_init(&fc, 0.0f);
+    sensors_t s = { .accel_z = G0, .baro_alt = 0.0f, .baro_ok = 1, .imu_ok = 1 };
+    for (int i = 0; i < 6000; i++) {
+        s.accel_z = G0 + ((i % 7) - 3) * 0.5f;  /* jitter */
+        flight_step(&fc, &s, 10);
+    }
+    CHECK(fc.state == FS_PAD);
+}
+
+static void test_single_spike_does_not_launch(void)
+{
+    flight_t fc;
+    flight_init(&fc, 0.0f);
+    sensors_t s = { .accel_z = G0, .baro_ok = 1, .imu_ok = 1 };
+    for (int i = 0; i < 100; i++) {
+        s.accel_z = (i == 50 || i == 51) ? 5 * G0 : G0;  /* bumped rail */
+        flight_step(&fc, &s, 10);
+    }
+    CHECK(fc.state == FS_PAD);
+}
+
+static void test_apogee_lockout(void)
+{
+    /* launch, then immediately report descending: deploy must wait for lockout */
+    flight_t fc;
+    flight_init(&fc, 0.0f);
+    sensors_t s = { .accel_z = 4 * G0, .baro_alt = 0.0f, .baro_ok = 1, .imu_ok = 1 };
+    for (int i = 0; i < LAUNCH_CONFIRM_TICKS; i++) flight_step(&fc, &s, 10);
+    CHECK(fc.state == FS_BOOST);
+    s.accel_z = 0.0f;
+    for (int i = 0; i < BURNOUT_CONFIRM_TICKS; i++) flight_step(&fc, &s, 10);
+    CHECK(fc.state == FS_COAST);
+    uint32_t t_coast = fc.t_ms;
+    int fired_at = -1;
+    for (int i = 0; i < 1000 && fired_at < 0; i++)
+        if (flight_step(&fc, &s, 10)) fired_at = (int)fc.t_ms;
+    CHECK(fired_at >= (int)(fc.launch_ms + APOGEE_LOCKOUT_MS));
+    CHECK((uint32_t)fired_at > t_coast);
+}
+
+int main(void)
+{
+    test_crc_known_vector();
+    test_roundtrip();
+    test_corruption_rejected();
+    test_kalman_tracks_constant_velocity();
+    test_no_launch_on_pad_noise();
+    test_single_spike_does_not_launch();
+    test_apogee_lockout();
+    printf("%d passed, %d failed\n", passes, fails);
+    return fails ? 1 : 0;
+}
