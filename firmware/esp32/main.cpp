@@ -171,6 +171,10 @@ static void send_frame(const sensors_t *s)
 void setup()
 {
     Serial.begin(115200);
+    /* pyro pins: set the output latch low before enabling the driver, so the
+     * pin never glitches high on boot or after a reset */
+    digitalWrite(PIN_DROGUE, LOW);
+    digitalWrite(PIN_MAIN, LOW);
     pinMode(PIN_DROGUE, OUTPUT);
     pinMode(PIN_MAIN, OUTPUT);
     pinMode(PIN_STATUS, OUTPUT);
