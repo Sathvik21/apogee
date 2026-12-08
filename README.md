@@ -23,10 +23,10 @@ flowchart LR
 
 ## Results
 
-`make montecarlo` flies 200 seeded flights, each with randomized motor performance (±5% thrust), accelerometer bias, and sensor noise:
+`make montecarlo` flies 200 seeded flights, each with randomized motor performance (±5% thrust), accelerometer bias, and sensor noise. The sensor noise and bias models come from a bench test of the real MPU6050 and BMP390 (see [`bench/`](bench/README.md)):
 
 ```
-200 flights | apogee alt error mean 0.22 m, max 0.80 m | deploy timing mean 44 ms, max 110 ms
+200 flights | apogee alt error mean 0.15 m, max 0.30 m | deploy timing mean 7 ms, max 30 ms
 ```
 
 CI runs a 50-flight regression on every push. It fails the build if apogee detection drifts more than 3 m or 0.5 s from the true apogee.
@@ -42,6 +42,7 @@ CI runs a 50-flight regression on every push. It fails the build if apogee detec
 | `tests/` | C unit tests: CRC vectors, bit-flip rejection, filter convergence, launch-detect debouncing, apogee lockout |
 | `groundstation/` | asyncio UDP ingest, CRC validation, sequence-gap and LOS tracking, red-line alerts, CSV recording, WebSocket/REST API |
 | `dashboard/` | React live dashboard with flight state, telemetry charts, link quality, and alerts |
+| `bench/` | Real-sensor bench test (MPU6050 + BMP390): measured bias and noise, stairs test, and the retuning it led to |
 | `tools/serial_bridge.py` | Forwards ESP32 serial telemetry (real board or Wokwi) to the ground station |
 
 ### Flight logic
@@ -50,7 +51,7 @@ CI runs a 50-flight regression on every push. It fails the build if apogee detec
 - **Burnout:** specific force below 0.5 g for 5 ticks.
 - **Apogee:** estimated velocity below 0 for 5 ticks, gated by a 3 s lockout after launch so a noisy estimate during boost can't fire the drogue early.
 - **Main deploy:** 150 m AGL. **Landed:** under 1.5 m/s for 2 s.
-- **Estimator:** a 2-state Kalman filter. The IMU drives the predict step and the baro drives the update. IMU input is ignored on the pad so accelerometer bias can't integrate into drift.
+- **Estimator:** a 2-state Kalman filter. The IMU drives the predict step and the baro drives the update. IMU input is ignored on the pad so accelerometer bias can't integrate into drift, and the accelerometer offset is learned while sitting on the pad and subtracted in flight. Q = 1.0 and R = 0.1 are tuned from bench measurements of the real sensors.
 
 ### Telemetry frame (28 bytes, little-endian)
 
@@ -108,6 +109,6 @@ The board runs the same flight software, and the drogue and main LEDs fire on de
 ## Tests
 
 ```bash
-make test                      # 41 C assertions + 50 seeded flights
+make test                      # 43 C assertions + 50 seeded flights
 cd groundstation && pytest     # protocol, link monitor, C↔Python end-to-end flight
 ```

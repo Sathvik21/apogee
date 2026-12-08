@@ -18,8 +18,9 @@ void flight_init(flight_t *fc, float ground_alt)
     fc->confirm = 0;
     fc->flags = 0;
     fc->seq = 0;
-    /* q: accel noise ~0.5 m/s^2 -> 0.25; r: baro noise ~1 m -> 1.0 */
-    kalman_init(&fc->kf, 0.0f, 0.25f, 1.0f);
+    fc->accel_bias = 0.0f;
+    fc->bias_ready = 0;
+    kalman_init(&fc->kf, 0.0f, KF_Q_ACCEL, KF_R_BARO);
 }
 
 static void transition(flight_t *fc, flight_state_t next)
@@ -41,10 +42,19 @@ int flight_step(flight_t *fc, const sensors_t *s, uint32_t dt_ms)
     int fired = 0;
     fc->t_ms += dt_ms;
 
-    /* estimator: world-frame accel = specific force - g. On the pad we
-     * skip the IMU input so a biased accel can't integrate into drift. */
+    /* pad bias calibration: at rest the accel should read exactly +1 g,
+     * so anything else is sensor offset. Track it with a slow average while
+     * idle on the pad (not while a launch is being confirmed). */
+    if (fc->state == FS_PAD && s->imu_ok && fc->confirm == 0) {
+        float err = s->accel_z - G0;
+        if (!fc->bias_ready) { fc->accel_bias = err; fc->bias_ready = 1; }
+        else fc->accel_bias += PAD_BIAS_ALPHA * (err - fc->accel_bias);
+    }
+
+    /* estimator: world-frame accel = specific force - g - bias. On the pad
+     * we skip the IMU input so any leftover bias can't integrate into drift. */
     if (s->imu_ok && fc->state != FS_PAD && fc->state != FS_LANDED)
-        kalman_predict(&fc->kf, s->accel_z - G0, dt);
+        kalman_predict(&fc->kf, s->accel_z - G0 - fc->accel_bias, dt);
     else
         kalman_predict(&fc->kf, 0.0f, dt);
     if (s->baro_ok)

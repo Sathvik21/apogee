@@ -15,7 +15,7 @@
 #define MAIN_CDA    1.10
 #define RHO         1.20   /* kg/m^3 */
 
-#define BARO_SIGMA  0.8    /* m */
+#define BARO_SIGMA  0.3    /* m, measured on BMP390 bench test */
 #define ACCEL_SIGMA 0.4    /* m/s^2 */
 
 double vehicle_rand(vehicle_t *r)
@@ -37,7 +37,7 @@ void vehicle_init(vehicle_t *r, uint64_t seed)
     r->rng = 0x9E3779B97F4A7C15ULL ^ (seed * 0x2545F4914F6CDD1DULL);
     if (!r->rng) r->rng = 1;
     r->thrust_n = THRUST_NOM * (1.0 + gauss(r, 0.05));
-    r->accel_bias = gauss(r, 0.15);
+    r->accel_bias = gauss(r, 0.55);   /* measured MPU6050 offset ~0.54 m/s^2 */
 }
 
 void vehicle_step(vehicle_t *r, double dt)

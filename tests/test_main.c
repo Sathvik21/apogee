@@ -103,6 +103,18 @@ static void test_apogee_lockout(void)
     CHECK((uint32_t)fired_at > t_coast);
 }
 
+static void test_pad_bias_calibration(void)
+{
+    /* MPU6050 bench test showed a ~-0.54 m/s^2 offset; the pad average
+     * should learn it before launch */
+    flight_t fc;
+    flight_init(&fc, 0.0f);
+    sensors_t s = { .accel_z = G0 - 0.54f, .baro_ok = 1, .imu_ok = 1 };
+    for (int i = 0; i < 1000; i++) flight_step(&fc, &s, 10);   /* 10 s on the pad */
+    CHECK(fc.state == FS_PAD);
+    CHECK(fabsf(fc.accel_bias - (-0.54f)) < 0.01f);
+}
+
 int main(void)
 {
     test_crc_known_vector();
@@ -112,6 +124,7 @@ int main(void)
     test_no_launch_on_pad_noise();
     test_single_spike_does_not_launch();
     test_apogee_lockout();
+    test_pad_bias_calibration();
     printf("%d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }

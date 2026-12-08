@@ -29,6 +29,17 @@ typedef enum {
 #define LANDED_VEL_THRESH     1.5f
 #define LANDED_CONFIRM_TICKS  200         /* 2 s at 100 Hz                   */
 
+/* Kalman tuning, from a bench test of the real sensors (MPU6050 + BMP390):
+ *   baro noise measured ~0.25-0.36 m std  -> R = 0.1 m^2
+ *   accel bias measured ~-0.54 m/s^2      -> Q raised to 1.0 so the filter
+ *   leans on the baro instead of integrating an uncorrected bias. */
+#define KF_Q_ACCEL            1.0f        /* (m/s^2)^2 */
+#define KF_R_BARO             0.1f        /* m^2       */
+
+/* Pad bias calibration: average the accelerometer while sitting on the pad
+ * and subtract that offset in flight. */
+#define PAD_BIAS_ALPHA        0.01f       /* EMA weight per tick (~1 s at 100 Hz) */
+
 typedef struct {
     flight_state_t state;
     kalman_t kf;
@@ -38,6 +49,8 @@ typedef struct {
     float    apogee_alt;
     float    ground_alt;
     int      confirm;
+    float    accel_bias;   /* pad-calibrated accel offset [m/s^2] */
+    int      bias_ready;
     uint8_t  flags;
     uint16_t seq;
 } flight_t;
