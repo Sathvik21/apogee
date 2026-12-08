@@ -18,6 +18,22 @@ typedef enum {
 #define G0 9.80665f
 
 /* tunables */
+#ifdef BENCH_MODE
+/* Bench demo only: relaxed thresholds so carrying the board up and down a
+ * flight of stairs walks through every state. Not flight values. */
+#define LAUNCH_ACCEL_THRESH   (1.2f * G0)  /* hand lifts only reach ~1.3 g   */
+#define LAUNCH_CONFIRM_TICKS  3
+#define BURNOUT_ACCEL_THRESH  (1.1f * G0) /* back to ~1 g once you hold it    */
+#define BURNOUT_CONFIRM_TICKS 20
+#define APOGEE_VEL_THRESH     (-0.2f)     /* clearly moving down              */
+#define APOGEE_CONFIRM_TICKS  20
+#define APOGEE_LOCKOUT_MS     1000
+#define APOGEE_ALT_DROP       0.3f        /* filter alt must be this far below its peak */
+#define APOGEE_MIN_ALT        3.0f        /* a hand lift is not a flight: must climb this high first */
+#define PAD_BIAS_GATE         1.0f        /* m/s^2: don't learn hand bumps as sensor offset */
+#define MAIN_DEPLOY_ALT       1.0f        /* m above the start point          */
+#define LANDED_VEL_THRESH     0.3f
+#else
 #define LAUNCH_ACCEL_THRESH   (2.5f * G0) /* specific force to call liftoff   */
 #define LAUNCH_CONFIRM_TICKS  5
 #define BURNOUT_ACCEL_THRESH  (0.5f * G0) /* below this = motor out (coast)  */
@@ -25,8 +41,12 @@ typedef enum {
 #define APOGEE_VEL_THRESH     0.0f
 #define APOGEE_CONFIRM_TICKS  5
 #define APOGEE_LOCKOUT_MS     3000        /* no deploy before T+3 s          */
+#define APOGEE_ALT_DROP       0.0f        /* off in flight: v < 0 already implies past peak */
+#define APOGEE_MIN_ALT        0.0f        /* off in flight */
+#define PAD_BIAS_GATE         1e9f        /* off in flight: pad is bolted down */
 #define MAIN_DEPLOY_ALT       150.0f      /* m AGL                           */
 #define LANDED_VEL_THRESH     1.5f
+#endif
 #define LANDED_CONFIRM_TICKS  200         /* 2 s at 100 Hz                   */
 
 /* Kalman tuning, from a bench test of the real sensors (MPU6050 + BMP390):
@@ -39,6 +59,7 @@ typedef enum {
 /* Pad bias calibration: average the accelerometer while sitting on the pad
  * and subtract that offset in flight. */
 #define PAD_BIAS_ALPHA        0.01f       /* EMA weight per tick (~1 s at 100 Hz) */
+#define PAD_BIAS_SEED         100         /* first 1 s: straight average, no gate */
 
 typedef struct {
     flight_state_t state;

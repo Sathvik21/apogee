@@ -1,3 +1,4 @@
+#include <math.h>
 #include "flight.h"
 
 static const char *NAMES[FS_COUNT] = { "PAD", "BOOST", "COAST", "DROGUE", "MAIN", "LANDED" };
@@ -47,8 +48,11 @@ int flight_step(flight_t *fc, const sensors_t *s, uint32_t dt_ms)
      * idle on the pad (not while a launch is being confirmed). */
     if (fc->state == FS_PAD && s->imu_ok && fc->confirm == 0) {
         float err = s->accel_z - G0;
-        if (!fc->bias_ready) { fc->accel_bias = err; fc->bias_ready = 1; }
-        else fc->accel_bias += PAD_BIAS_ALPHA * (err - fc->accel_bias);
+        if (fc->bias_ready < PAD_BIAS_SEED) {   /* seed: plain mean of the first samples */
+            fc->bias_ready++;
+            fc->accel_bias += (err - fc->accel_bias) / (float)fc->bias_ready;
+        } else if (fabsf(err - fc->accel_bias) < PAD_BIAS_GATE)  /* then skip bumps and lifts */
+            fc->accel_bias += PAD_BIAS_ALPHA * (err - fc->accel_bias);
     }
 
     /* estimator: world-frame accel = specific force - g - bias. On the pad
@@ -76,7 +80,10 @@ int flight_step(flight_t *fc, const sensors_t *s, uint32_t dt_ms)
     case FS_COAST:
         if (h > fc->apogee_alt) fc->apogee_alt = h;
         if (fc->t_ms - fc->launch_ms >= APOGEE_LOCKOUT_MS &&
-            confirmed(fc, v < APOGEE_VEL_THRESH, APOGEE_CONFIRM_TICKS)) {
+            fc->apogee_alt >= APOGEE_MIN_ALT &&
+            confirmed(fc, v < APOGEE_VEL_THRESH &&
+                          h <= fc->apogee_alt - APOGEE_ALT_DROP,  /* altitude agrees */
+                      APOGEE_CONFIRM_TICKS)) {
             fc->apogee_ms = fc->t_ms;
             fc->flags |= TLM_FLAG_DROGUE;
             fired = 1;
