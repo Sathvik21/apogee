@@ -47,6 +47,13 @@ static void baro_task(void *)
     for (;;) {
         if (bmp.performReading()) {
             float alt = bmp.readAltitude(SEA_LEVEL_HPA);
+            /* a glitched bus can hand back garbage pressure, which turns
+             * into NaN or an absurd altitude; count it as a failed read */
+            if (!isfinite(alt) || alt < -1000.0f || alt > 30000.0f) {
+                baro_fails++;
+                vTaskDelay(pdMS_TO_TICKS(5));
+                continue;
+            }
             portENTER_CRITICAL(&baro_mux);
             baro_latest = alt;
             baro_count++;
@@ -208,8 +215,8 @@ void setup()
     int n = 0;
     for (int i = 0; i < 100; i++) {
         if (baro_up && bmp.performReading()) {
-            sum += bmp.readAltitude(SEA_LEVEL_HPA);
-            n++;
+            float a = bmp.readAltitude(SEA_LEVEL_HPA);
+            if (isfinite(a) && a > -1000.0f && a < 30000.0f) { sum += a; n++; }
         }
         delay(20);
     }
@@ -252,6 +259,11 @@ void loop()
         if (fc.state == FS_DROGUE) fire(0, PIN_DROGUE);
         if (fc.state == FS_MAIN)   fire(1, PIN_MAIN);
     }
+    static bool armed_msg = false;
+    if (!armed_msg && fc.bias_ready >= PAD_BIAS_SEED) {
+        Serial.println("# pad calibration done, launch detection armed");
+        armed_msg = true;
+    }
     if (pyro_off_ms[0] && fc.t_ms >= pyro_off_ms[0]) { digitalWrite(PIN_DROGUE, LOW); pyro_off_ms[0] = 0; }
     if (pyro_off_ms[1] && fc.t_ms >= pyro_off_ms[1]) { digitalWrite(PIN_MAIN, LOW);   pyro_off_ms[1] = 0; }
 
@@ -273,9 +285,10 @@ void loop()
                       (unsigned long)max_exec_us, (unsigned long)TICK_US, (unsigned long)overruns);
 #ifdef APOGEE_HW
         static uint32_t last_baro = 0;
-        Serial.printf("# sensors: baro %lu Hz, imu errors %lu, baro errors %lu\n",
+        Serial.printf("# sensors: baro %lu Hz, imu errors %lu, baro errors %lu, filter resets %lu\n",
                       (unsigned long)(baro_count - last_baro),
-                      (unsigned long)imu_fails, (unsigned long)baro_fails);
+                      (unsigned long)imu_fails, (unsigned long)baro_fails,
+                      (unsigned long)fc.kf_resets);
         last_baro = baro_count;
 #endif
         max_exec_us = 0;

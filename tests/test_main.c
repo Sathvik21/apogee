@@ -77,8 +77,8 @@ static void test_single_spike_does_not_launch(void)
     flight_t fc;
     flight_init(&fc, 0.0f);
     sensors_t s = { .accel_z = G0, .baro_ok = 1, .imu_ok = 1 };
-    for (int i = 0; i < 100; i++) {
-        s.accel_z = (i == 50 || i == 51) ? 5 * G0 : G0;  /* bumped rail */
+    for (int i = 0; i < 300; i++) {
+        s.accel_z = (i == 200 || i == 201) ? 5 * G0 : G0;  /* bumped rail, after arming */
         flight_step(&fc, &s, 10);
     }
     CHECK(fc.state == FS_PAD);
@@ -89,7 +89,9 @@ static void test_apogee_lockout(void)
     /* launch, then immediately report descending: deploy must wait for lockout */
     flight_t fc;
     flight_init(&fc, 0.0f);
-    sensors_t s = { .accel_z = 4 * G0, .baro_alt = 0.0f, .baro_ok = 1, .imu_ok = 1 };
+    sensors_t s = { .accel_z = G0, .baro_alt = 0.0f, .baro_ok = 1, .imu_ok = 1 };
+    for (int i = 0; i < PAD_BIAS_SEED; i++) flight_step(&fc, &s, 10);  /* calibrate on the pad */
+    s.accel_z = 4 * G0;
     for (int i = 0; i < LAUNCH_CONFIRM_TICKS; i++) flight_step(&fc, &s, 10);
     CHECK(fc.state == FS_BOOST);
     s.accel_z = 0.0f;
@@ -121,7 +123,9 @@ static void test_ejection_spike_blanked(void)
      * must not follow it. Compare against an identical run with no spike. */
     flight_t a, b;
     flight_init(&a, 0.0f);
-    sensors_t s = { .accel_z = 4 * G0, .baro_alt = 0.0f, .baro_ok = 1, .imu_ok = 1 };
+    sensors_t s = { .accel_z = G0, .baro_alt = 0.0f, .baro_ok = 1, .imu_ok = 1 };
+    for (int i = 0; i < PAD_BIAS_SEED; i++) flight_step(&a, &s, 10);
+    s.accel_z = 4 * G0;
     for (int i = 0; i < LAUNCH_CONFIRM_TICKS; i++) flight_step(&a, &s, 10);
     s.accel_z = 0.0f;
     for (int i = 0; i < 2000 && a.state != FS_DROGUE; i++) {
@@ -141,6 +145,40 @@ static void test_ejection_spike_blanked(void)
     CHECK(fabsf(a.kf.h - b.kf.h) < 0.5f);
 }
 
+static void test_nan_never_poisons_filter(void)
+{
+    /* a glitched I2C read can produce a NaN altitude; the filter must ignore
+     * it, and must recover if its own state ever goes non-finite */
+    flight_t fc;
+    flight_init(&fc, 0.0f);
+    sensors_t s = { .accel_z = G0, .baro_alt = 2.0f, .baro_ok = 1, .imu_ok = 1 };
+    for (int i = 0; i < 100; i++) flight_step(&fc, &s, 10);
+    s.baro_alt = NAN;
+    s.accel_z = NAN;
+    for (int i = 0; i < 10; i++) flight_step(&fc, &s, 10);
+    CHECK(isfinite(fc.kf.h) && isfinite(fc.kf.v));
+    fc.kf.h = NAN;                      /* force a poisoned state */
+    s.baro_alt = 2.0f; s.accel_z = G0;
+    flight_step(&fc, &s, 10);
+    CHECK(isfinite(fc.kf.h) && fabsf(fc.kf.h - 2.0f) < 0.5f && fc.kf_resets == 1);
+}
+
+static void test_no_launch_before_calibration(void)
+{
+    /* a lift in the first second (before the offset is learned) must not
+     * launch; the same lift afterwards must */
+    flight_t fc;
+    flight_init(&fc, 0.0f);
+    sensors_t s = { .accel_z = 4 * G0, .baro_alt = 0.0f, .baro_ok = 1, .imu_ok = 1 };
+    for (int i = 0; i < 20; i++) flight_step(&fc, &s, 10);
+    CHECK(fc.state == FS_PAD);
+    s.accel_z = G0;
+    for (int i = 0; i < PAD_BIAS_SEED; i++) flight_step(&fc, &s, 10);
+    s.accel_z = 4 * G0;
+    for (int i = 0; i < LAUNCH_CONFIRM_TICKS; i++) flight_step(&fc, &s, 10);
+    CHECK(fc.state == FS_BOOST);
+}
+
 int main(void)
 {
     test_crc_known_vector();
@@ -152,6 +190,8 @@ int main(void)
     test_apogee_lockout();
     test_pad_bias_calibration();
     test_ejection_spike_blanked();
+    test_nan_never_poisons_filter();
+    test_no_launch_before_calibration();
     printf("%d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }

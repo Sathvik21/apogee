@@ -71,6 +71,7 @@ typedef struct {
     uint32_t apogee_ms;
     uint32_t pyro_ms;         /* time of the last ejection event, for baro blanking */
     int      pyro_fired;
+    uint32_t kf_resets;       /* times the filter had to restart from a non-finite state */
     float    apogee_alt;
     float    ground_alt;
     int      confirm;

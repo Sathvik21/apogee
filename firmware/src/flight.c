@@ -16,6 +16,7 @@ void flight_init(flight_t *fc, float ground_alt)
     fc->apogee_ms = 0;
     fc->pyro_ms = 0;
     fc->pyro_fired = 0;
+    fc->kf_resets = 0;
     fc->apogee_alt = 0.0f;
     fc->ground_alt = ground_alt;
     fc->confirm = 0;
@@ -45,6 +46,13 @@ int flight_step(flight_t *fc, const sensors_t *s, uint32_t dt_ms)
     int fired = 0;
     fc->t_ms += dt_ms;
 
+    /* never let a garbage reading into the filter: one NaN poisons the
+     * state and covariance for good */
+    sensors_t clean = *s;
+    if (!isfinite(clean.accel_z)) clean.imu_ok = 0;
+    if (!isfinite(clean.baro_alt)) clean.baro_ok = 0;
+    s = &clean;
+
     /* pad bias calibration: at rest the accel should read exactly +1 g,
      * so anything else is sensor offset. Track it with a slow average while
      * idle on the pad (not while a launch is being confirmed). */
@@ -69,10 +77,23 @@ int flight_step(flight_t *fc, const sensors_t *s, uint32_t dt_ms)
     if (s->baro_ok && !blanked)
         kalman_update(&fc->kf, s->baro_alt - fc->ground_alt);
 
+    /* last line of defense: if the estimate ever goes non-finite, restart
+     * the filter from the barometer instead of flying blind forever */
+    if (!isfinite(fc->kf.h) || !isfinite(fc->kf.v) ||
+        !isfinite(fc->kf.P[0][0]) || !isfinite(fc->kf.P[1][1])) {
+        kalman_init(&fc->kf, s->baro_ok ? s->baro_alt - fc->ground_alt : 0.0f,
+                    KF_Q_ACCEL, KF_R_BARO);
+        fc->kf_resets++;
+    }
+
     float h = fc->kf.h, v = fc->kf.v;
 
     switch (fc->state) {
     case FS_PAD:
+        /* don't arm launch detection until the pad calibration has a full
+         * second of data: launching on an unlearned offset means flying the
+         * whole mission with a velocity drift */
+        if (fc->bias_ready < PAD_BIAS_SEED) break;
         if (s->imu_ok && confirmed(fc, s->accel_z > LAUNCH_ACCEL_THRESH, LAUNCH_CONFIRM_TICKS)) {
             fc->launch_ms = fc->t_ms;
             transition(fc, FS_BOOST);
