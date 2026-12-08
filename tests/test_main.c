@@ -115,6 +115,32 @@ static void test_pad_bias_calibration(void)
     CHECK(fabsf(fc.accel_bias - (-0.54f)) < 0.01f);
 }
 
+static void test_ejection_spike_blanked(void)
+{
+    /* right after the drogue charge the baro reads falsely low; the filter
+     * must not follow it. Compare against an identical run with no spike. */
+    flight_t a, b;
+    flight_init(&a, 0.0f);
+    sensors_t s = { .accel_z = 4 * G0, .baro_alt = 0.0f, .baro_ok = 1, .imu_ok = 1 };
+    for (int i = 0; i < LAUNCH_CONFIRM_TICKS; i++) flight_step(&a, &s, 10);
+    s.accel_z = 0.0f;
+    for (int i = 0; i < 2000 && a.state != FS_DROGUE; i++) {
+        s.baro_alt = a.kf.h;       /* baro agrees with the estimate */
+        flight_step(&a, &s, 10);
+    }
+    CHECK(a.state == FS_DROGUE);
+    b = a;
+    sensors_t sa = s, sb = s;
+    sa.accel_z = sb.accel_z = G0;  /* steady descent under drogue */
+    for (int i = 0; i < 30; i++) {
+        sa.baro_alt = a.kf.h;
+        sb.baro_alt = b.kf.h - 40.0f;  /* 40 m spike for 300 ms */
+        flight_step(&a, &sa, 10);
+        flight_step(&b, &sb, 10);
+    }
+    CHECK(fabsf(a.kf.h - b.kf.h) < 0.5f);
+}
+
 int main(void)
 {
     test_crc_known_vector();
@@ -125,6 +151,7 @@ int main(void)
     test_single_spike_does_not_launch();
     test_apogee_lockout();
     test_pad_bias_calibration();
+    test_ejection_spike_blanked();
     printf("%d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }

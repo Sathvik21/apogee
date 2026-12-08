@@ -25,6 +25,9 @@
 
 int main(int argc, char **argv)
 {
+    double imu_fail_t = -1.0;     /* s after ignition; IMU reports failure from then on */
+    double eject_spike_m = 0.0;   /* baro reads this many m low right after each ejection, decaying over 0.3 s */
+    double last_eject_t = -1e9;
     const char *udp = NULL, *csv_path = NULL;
     int realtime = 0, quiet = 0, check = 0;
     double loss = 0.0;
@@ -37,6 +40,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = strtoull(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--realtime")) realtime = 1;
         else if (!strcmp(argv[i], "--quiet")) quiet = 1;
+        else if (!strcmp(argv[i], "--imu-fail") && i + 1 < argc) imu_fail_t = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--eject-spike") && i + 1 < argc) eject_spike_m = atof(argv[++i]);
         else if (!strcmp(argv[i], "--check")) check = 1;
         else { fprintf(stderr, "unknown arg: %s\n", argv[i]); return 2; }
     }
@@ -78,8 +83,13 @@ int main(int argc, char **argv)
 
         sensors_t s;
         vehicle_sense(&r, &s);
-        if (flight_step(&fc, &s, TICK_MS))
+        if (imu_fail_t >= 0 && r.t - VEH_IGNITION_T >= imu_fail_t) { s.imu_ok = 0; s.accel_z = 0.0f; }
+        if (eject_spike_m > 0 && r.t - last_eject_t < 0.3)
+            s.baro_alt -= (float)(eject_spike_m * (1.0 - (r.t - last_eject_t) / 0.3));
+        if (flight_step(&fc, &s, TICK_MS)) {
             vehicle_deploy(&r, fc.state);
+            last_eject_t = r.t;
+        }
 
         if (fc.state != last && !quiet)
             printf("T%+7.2fs  %-6s -> %-6s  est_h=%7.1f m  true_h=%7.1f m\n",
