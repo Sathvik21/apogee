@@ -14,6 +14,8 @@ void flight_init(flight_t *fc, float ground_alt)
     fc->t_ms = 0;
     fc->launch_ms = 0;
     fc->apogee_ms = 0;
+    fc->pyro_ms = 0;
+    fc->pyro_fired = 0;
     fc->apogee_alt = 0.0f;
     fc->ground_alt = ground_alt;
     fc->confirm = 0;
@@ -61,7 +63,10 @@ int flight_step(flight_t *fc, const sensors_t *s, uint32_t dt_ms)
         kalman_predict(&fc->kf, s->accel_z - G0 - fc->accel_bias, dt);
     else
         kalman_predict(&fc->kf, 0.0f, dt);
-    if (s->baro_ok)
+    /* an ejection charge pressurizes the av bay for a moment, so the baro
+     * reads falsely low; coast on the IMU through that window */
+    int blanked = fc->pyro_fired && fc->t_ms - fc->pyro_ms < EJECT_BARO_BLANK_MS;
+    if (s->baro_ok && !blanked)
         kalman_update(&fc->kf, s->baro_alt - fc->ground_alt);
 
     float h = fc->kf.h, v = fc->kf.v;
@@ -86,6 +91,7 @@ int flight_step(flight_t *fc, const sensors_t *s, uint32_t dt_ms)
                       APOGEE_CONFIRM_TICKS)) {
             fc->apogee_ms = fc->t_ms;
             fc->flags |= TLM_FLAG_DROGUE;
+            fc->pyro_ms = fc->t_ms; fc->pyro_fired = 1;
             fired = 1;
             transition(fc, FS_DROGUE);
         }
@@ -93,6 +99,7 @@ int flight_step(flight_t *fc, const sensors_t *s, uint32_t dt_ms)
     case FS_DROGUE:
         if (confirmed(fc, h < MAIN_DEPLOY_ALT, 3)) {
             fc->flags |= TLM_FLAG_MAIN;
+            fc->pyro_ms = fc->t_ms; fc->pyro_fired = 1;
             fired = 1;
             transition(fc, FS_MAIN);
         }

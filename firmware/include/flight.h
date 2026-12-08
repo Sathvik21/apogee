@@ -31,6 +31,7 @@ typedef enum {
 #define APOGEE_ALT_DROP       0.3f        /* filter alt must be this far below its peak */
 #define APOGEE_MIN_ALT        3.0f        /* a hand lift is not a flight: must climb this high first */
 #define PAD_BIAS_GATE         1.0f        /* m/s^2: don't learn hand bumps as sensor offset */
+#define EJECT_BARO_BLANK_MS   0           /* no charges on the bench */
 #define MAIN_DEPLOY_ALT       1.0f        /* m above the start point          */
 #define LANDED_VEL_THRESH     0.3f
 #else
@@ -44,6 +45,7 @@ typedef enum {
 #define APOGEE_ALT_DROP       0.0f        /* off in flight: v < 0 already implies past peak */
 #define APOGEE_MIN_ALT        0.0f        /* off in flight */
 #define PAD_BIAS_GATE         1e9f        /* off in flight: pad is bolted down */
+#define EJECT_BARO_BLANK_MS   500         /* ignore baro after each ejection charge (pressure spike) */
 #define MAIN_DEPLOY_ALT       150.0f      /* m AGL                           */
 #define LANDED_VEL_THRESH     1.5f
 #endif
@@ -67,6 +69,8 @@ typedef struct {
     uint32_t t_ms;
     uint32_t launch_ms;
     uint32_t apogee_ms;
+    uint32_t pyro_ms;         /* time of the last ejection event, for baro blanking */
+    int      pyro_fired;
     float    apogee_alt;
     float    ground_alt;
     int      confirm;
